@@ -33,11 +33,8 @@ function fromBase64(str) {
 }
 
 // One FileEditor = one live file. The parent passes a `room` string that
-// is unique per file, plus the user's identity/role, which stay stable
-// across files (same person, same role, whichever file they're looking
-// at). The parent mounts this with key={fileId}, so switching files
-// fully unmounts the old connection and mounts a fresh one - no manual
-// teardown/rebuild logic needed here, React's own lifecycle handles it.
+// is unique per file, plus the user's identity/role. The parent mounts this
+// with key={fileId}, so switching files remounts this component.
 //
 // registerGetCode (optional): the parent passes a setter. We hand it a
 // function that returns the editor's current text, so the terminal's
@@ -55,7 +52,7 @@ export default function FileEditor({
   const bindingRef = useRef(null);
   const decorationsRef = useRef([]);
   const activeChunkRef = useRef(null);
-  const fadeIntervalRef = useRef(null); // only runs while something is actively fading
+  const fadeIntervalRef = useRef(null);
 
   const [status, setStatus] = useState('connecting');
   const [peers, setPeers] = useState([]);
@@ -67,9 +64,6 @@ export default function FileEditor({
     const yText = ydoc.getText('monaco');
     const reviewMap = ydoc.getMap('review');
 
-    // role/authorId/userName/userColor all come from the parent now -
-    // they represent the same person across every file they open, not
-    // something re-rolled per file.
     const resolvedRole = role;
 
     provider.awareness.setLocalStateField('user', {
@@ -87,6 +81,34 @@ export default function FileEditor({
     provider.awareness.on('change', updatePeers);
     updatePeers();
 
+    // ---------- Binding the editor to the shared text ----------
+    // We only connect the editor after the server has sent us the current
+    // text. Connecting earlier can mix up the text and shift positions.
+    let isSynced = false;
+
+    function tryBind() {
+      const editor = editorRef.current;
+      if (!isSynced || !editor || bindingRef.current) return;
+
+      bindingRef.current = new MonacoBinding(
+        yText,
+        editor.getModel(),
+        new Set([editor]),
+        provider.awareness
+      );
+
+      editor.updateOptions({
+        readOnly: resolvedRole === 'view',
+        readOnlyMessage: { value: "You don't have permission to edit or write code here." },
+      });
+    }
+
+    provider.on('sync', (synced) => {
+      isSynced = synced;
+      tryBind();
+    });
+
+    // ---------- Review tracking (pending / accepted / rejected) ----------
     function currentEndIndexOf(chunkId) {
       const chunk = reviewMap.get(chunkId);
       if (!chunk) return null;
@@ -99,7 +121,7 @@ export default function FileEditor({
       let foundId = null;
       reviewMap.forEach((chunk, id) => {
         if (foundId || chunk.status !== 'pending') return;
-        if (chunk.authorId !== authorId) return; // never resume another author's chunk
+        if (chunk.authorId !== authorId) return;
         const relStart = Y.decodeRelativePosition(fromBase64(chunk.relStartB64));
         const relEnd = Y.decodeRelativePosition(fromBase64(chunk.relEndB64));
         const absStart = Y.createAbsolutePositionFromRelativePosition(relStart, ydoc);
@@ -265,9 +287,6 @@ export default function FileEditor({
         });
       }
 
-      // Only keep the polling timer alive while something is actually
-      // fading out - most of the time nothing is, so this keeps the app
-      // idle at (close to) zero CPU instead of ticking forever.
       if (hasTransitional && !fadeIntervalRef.current) {
         fadeIntervalRef.current = setInterval(recomputeDecorations, 300);
       } else if (!hasTransitional && fadeIntervalRef.current) {
@@ -279,37 +298,25 @@ export default function FileEditor({
     reviewMap.observe(recomputeDecorations);
     yText.observe(recomputeDecorations);
 
-    if (editorRef.current) {
-      bindEditor(editorRef.current, ydoc, provider, resolvedRole);
-    }
-
-    window.__ydoc = ydoc;
-    window.__provider = provider;
-    window.__reviewMap = reviewMap;
-    window.__role = resolvedRole;
+    // Expose what the editor needs when it mounts.
+    window.__tryBind = tryBind;
     window.__recomputeDecorations = recomputeDecorations;
+    window.__reviewMap = reviewMap;
+
+    // If the editor already mounted before this effect ran, bind now.
+    tryBind();
 
     return () => {
       if (fadeIntervalRef.current) clearInterval(fadeIntervalRef.current);
       bindingRef.current?.destroy();
+      bindingRef.current = null;
       provider.destroy();
       ydoc.destroy();
+      window.__tryBind = null;
+      window.__recomputeDecorations = null;
+      window.__reviewMap = null;
     };
   }, []);
-
-  function bindEditor(editor, ydoc, provider, resolvedRole) {
-    const yText = ydoc.getText('monaco');
-    bindingRef.current = new MonacoBinding(
-      yText,
-      editor.getModel(),
-      new Set([editor]),
-      provider.awareness
-    );
-    editor.updateOptions({
-      readOnly: resolvedRole === 'view',
-      readOnlyMessage: { value: "You don't have permission to edit or write code here." },
-    });
-  }
 
   function handleEditorMount(editor, monaco) {
     editorRef.current = editor;
@@ -318,10 +325,8 @@ export default function FileEditor({
     // Give the terminal a way to read the current code.
     registerGetCode?.(() => editor.getValue());
 
-    if (window.__ydoc && window.__provider) {
-      bindEditor(editor, window.__ydoc, window.__provider, window.__role);
-      window.__recomputeDecorations?.();
-    }
+    window.__tryBind?.();
+    window.__recomputeDecorations?.();
   }
 
   function acceptChunk(id) {
@@ -396,11 +401,6 @@ export default function FileEditor({
           <MonacoEditor
             height="100%"
             defaultLanguage="javascript"
-            defaultValue={
-              '// Open in two or three tabs: one plain (editor), one ?role=admin.\n' +
-              '// Type as the editor - your text turns blue (pending review).\n' +
-              '// Accept/reject it from the admin tab\'s panel on the right.\n'
-            }
             onMount={handleEditorMount}
             options={{ fontSize: 14, minimap: { enabled: false } }}
           />
