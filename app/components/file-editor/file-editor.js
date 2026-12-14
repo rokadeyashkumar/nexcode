@@ -38,7 +38,18 @@ function fromBase64(str) {
 // at). The parent mounts this with key={fileId}, so switching files
 // fully unmounts the old connection and mounts a fresh one - no manual
 // teardown/rebuild logic needed here, React's own lifecycle handles it.
-export default function FileEditor({ room, role, authorId, userName, userColor }) {
+//
+// registerGetCode (optional): the parent passes a setter. We hand it a
+// function that returns the editor's current text, so the terminal's
+// `run` command can execute the code.
+export default function FileEditor({
+  room,
+  role,
+  authorId,
+  userName,
+  userColor,
+  registerGetCode,
+}) {
   const editorRef = useRef(null);
   const monacoRef = useRef(null);
   const bindingRef = useRef(null);
@@ -303,6 +314,10 @@ export default function FileEditor({ room, role, authorId, userName, userColor }
   function handleEditorMount(editor, monaco) {
     editorRef.current = editor;
     monacoRef.current = monaco;
+
+    // Give the terminal a way to read the current code.
+    registerGetCode?.(() => editor.getValue());
+
     if (window.__ydoc && window.__provider) {
       bindEditor(editor, window.__ydoc, window.__provider, window.__role);
       window.__recomputeDecorations?.();

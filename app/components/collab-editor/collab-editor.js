@@ -53,6 +53,7 @@ export default function CollabEditor({ user, onBackToDashboard }) {
   const filesMapRef = useRef(null);
   const providerRef = useRef(null);
   const resizingRef = useRef(false);
+  const getEditorCodeRef = useRef(() => '');
 
   // ---------- Terminal resize handler ----------
   const handleMouseDown = useCallback((e) => {
@@ -91,7 +92,7 @@ export default function CollabEditor({ user, onBackToDashboard }) {
     };
   }, []);
 
-  // ---------- Initialize Yjs + Apinator ----------
+  // ---------- Initialize Yjs + WebSocket sync ----------
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const requestedRole = params.get('role');
@@ -113,7 +114,6 @@ export default function CollabEditor({ user, onBackToDashboard }) {
     const filesMap = ydoc.getMap('files');
     filesMapRef.current = filesMap;
 
-        // --- YJS WEBSOCKET PROVIDER (shared sync server) ---
     const provider = new WebsocketProvider(SYNC_URL, PROJECT_ROOM, ydoc);
     providerRef.current = provider;
 
@@ -237,6 +237,9 @@ export default function CollabEditor({ user, onBackToDashboard }) {
                   userName={identity.userName}
                   userColor={identity.userColor}
                   runMode={runMode}
+                  registerGetCode={(fn) => {
+                    getEditorCodeRef.current = fn;
+                  }}
                 />
               ) : (
                 <div className={styles.loading}>Loading project...</div>
@@ -261,7 +264,7 @@ export default function CollabEditor({ user, onBackToDashboard }) {
                 >
                   <TerminalComponent
                     onClose={() => setShowTerminal(false)}
-                    runMode={runMode}
+                    getCode={() => getEditorCodeRef.current()}
                   />
                 </div>
               </>
