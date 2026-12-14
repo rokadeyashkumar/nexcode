@@ -6,6 +6,8 @@ import * as Y from 'yjs';
 import { WebsocketProvider } from 'y-websocket';
 import { MonacoBinding } from 'y-monaco';
 
+const SYNC_URL = process.env.NEXT_PUBLIC_SYNC_SERVER_URL || 'ws://localhost:1234';
+
 const MonacoEditor = dynamic(() => import('@monaco-editor/react'), { ssr: false });
 
 const ROLE_LABELS = { view: 'viewer', edit: 'editor', admin: 'admin' };
@@ -50,7 +52,7 @@ export default function FileEditor({ room, role, authorId, userName, userColor }
 
   useEffect(() => {
     const ydoc = new Y.Doc();
-    const provider = new WebsocketProvider('ws://localhost:1234', room, ydoc);
+    const provider = new WebsocketProvider(SYNC_URL, room, ydoc);
     const yText = ydoc.getText('monaco');
     const reviewMap = ydoc.getMap('review');
 

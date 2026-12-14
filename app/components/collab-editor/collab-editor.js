@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from 'react';
 import * as Y from 'yjs';
-import { ApinatorProvider } from '@/lib/apinator-provider';
+import { WebsocketProvider } from 'y-websocket';
 import FileEditor from '../file-editor/file-editor';
 import TerminalComponent from '../terminal/terminal';
 import Menubar from './menubar/menubar';
@@ -32,6 +32,7 @@ function randomId() {
 }
 
 const PROJECT_ROOM = 'nexcode-project-demo';
+const SYNC_URL = process.env.NEXT_PUBLIC_SYNC_SERVER_URL || 'ws://localhost:1234';
 const MIN_TERMINAL_HEIGHT = 120;
 const MAX_TERMINAL_HEIGHT = 800;
 const DEFAULT_TERMINAL_RATIO = 0.3;
@@ -112,48 +113,27 @@ export default function CollabEditor({ user, onBackToDashboard }) {
     const filesMap = ydoc.getMap('files');
     filesMapRef.current = filesMap;
 
-    // --- APINATOR PROVIDER ---
-    let provider;
-    try {
-      provider = new ApinatorProvider(
-        PROJECT_ROOM,
-        ydoc,
-        {
-          id: user?.id || 'anon',
-          name: userName,
-          email: userEmail,
-          color: userColor,
-        },
-        {
-          onConnected: () => setProjectStatus('connected'),
-          onPresenceChange: (event) => {
-            if (event.type === 'join') {
-              setOnlineUsers((prev) => {
-                const exists = prev.find((u) => u.id === event.user.id);
-                return exists ? prev : [...prev, event.user];
-              });
-            } else if (event.type === 'leave') {
-              setOnlineUsers((prev) => prev.filter((u) => u.id !== event.user.id));
-            }
-          },
-        }
-      );
+        // --- YJS WEBSOCKET PROVIDER (shared sync server) ---
+    const provider = new WebsocketProvider(SYNC_URL, PROJECT_ROOM, ydoc);
+    providerRef.current = provider;
 
-      providerRef.current = provider;
+    provider.on('status', ({ status }) => setProjectStatus(status));
 
-      // Show current user in presence immediately
-      setOnlineUsers([
-        {
-          id: user?.id || 'anon',
-          name: userName,
-          email: userEmail,
-          color: userColor,
-        },
-      ]);
-    } catch (error) {
-      console.error('ApinatorProvider init failed:', error);
-      setProjectStatus('disconnected');
-    }
+    provider.awareness.setLocalStateField('user', {
+      id: user?.id || 'anon',
+      name: userName,
+      email: userEmail,
+      color: userColor,
+    });
+
+    const syncOnlineUsers = () => {
+      const users = Array.from(provider.awareness.getStates().values())
+        .map((s) => s.user)
+        .filter(Boolean);
+      setOnlineUsers(users);
+    };
+    provider.awareness.on('change', syncOnlineUsers);
+    syncOnlineUsers();
 
     function syncFilesState() {
       const list = Array.from(filesMap.values()).sort(
